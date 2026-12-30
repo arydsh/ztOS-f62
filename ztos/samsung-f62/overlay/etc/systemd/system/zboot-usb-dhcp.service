@@ -1,0 +1,17 @@
+[Unit]
+Description=USB network: an address for the computer at the other end of the cable
+Requires=zboot-usb-gadget.service
+After=zboot-usb-gadget.service
+
+[Service]
+# No router and no name server (options 3 and 6 left empty): the computer must not
+# send its own traffic this way.
+ExecStart=/usr/bin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 \
+	--interface=usb0 --except-interface=lo --bind-dynamic --dhcp-authoritative \
+	--dhcp-range=172.16.42.2,172.16.42.2,255.255.255.0,1h --dhcp-option=3 --dhcp-option=6 \
+	--dhcp-leasefile=/run/zboot-usb-dhcp.leases
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

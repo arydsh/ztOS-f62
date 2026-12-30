@@ -1,0 +1,15 @@
+# What the driver for the battery may do. One word:
+#
+#   level     look at the battery and nothing else: the charger keeps S-Boot's settings, and
+#             with those it stops by itself about a minute after the start
+#   charge    also charge it, within Samsung's limits for this phone's battery, and switch
+#             the phone off when it is empty
+#
+# After "charge" these may follow, on the same line:
+#   end_mv=4270     charge up to this voltage. 4380 is the most: it holds more, and wears
+#                   out sooner
+#   most_in=1500    take no more mA than this from the cable; 1800 is the most
+#   most_ma=1500    put no more mA than this into the battery; 2100 is the most
+#
+# It counts from the next start on. "f62-battery" says how things are.
+charge

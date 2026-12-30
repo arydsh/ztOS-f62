@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+/*
+ * Galaxy F62, the image that starts ztOS: exynos9825-f62-touch.dts plus the
+ * internal storage (see exynos9825-f62-storage.dts), all of the memory, restarts,
+ * the processor's speed, the graphics chip and the screen, Wi-Fi and Bluetooth.
+ *
+ * Only for the 8 GB model (SM-E625F, "7417 MB" in LineageOS). The one with 6 GB has
+ * other memory banks and would crash.
+ *
+ * Adapted from exynos9820-beyond1lte-mem.dtsi and exynos9820-beyond1lte.dts of the
+ * Galaxy S10 port (github.com/x13alx/ztOS-beyond1lte, f7c94c8), which came from
+ * omonullos-beyondx. Banks and areas were compared on 29 December 2026 with the live
+ * tree of an SM-E625F, bootloader E625FDDS7CXK1: they are the same.
+ */
+
+#include "exynos9825-f62-touch.dts"
+
+&ufs {
+	status = "okay";
+};
+
+/ {
+	/* as S-Boot lists them; what lies between belongs to the secure world */
+	memory@80000000 {
+		reg = <0x0 0x80000000 0x3ab00000>,
+		      <0x0 0xc0000000 0x20000000>,
+		      <0x0 0xe1900000 0x1e700000>,
+		      <0x8 0x80000000 0x80000000>,
+		      <0x9 0x00000000 0x80000000>,
+		      <0x9 0x80000000 0x80000000>;
+	};
+
+	reserved-memory {
+		/* debug_snapshot: log_s2d and log_arraydump, right after its log_pstore */
+		dss-s2d@eb310000 {
+			reg = <0x0 0xeb310000 0x1f00000>;
+			no-map;
+		};
+
+		/* modem_if and cp_ram_logging */
+		modem-if@f0000000 {
+			reg = <0x0 0xf0000000 0xd900000>;
+			no-map;
+		};
+
+		/* debug_snapshot: header to log_kevents, up to 4 GB */
+		dss@fd900000 {
+			reg = <0x0 0xfd900000 0x2700000>;
+			no-map;
+		};
+
+		/* sec_rdx_bootdev: S-Boot dumps memory through it */
+		sec-rdx-bootdev@880000000 {
+			reg = <0x8 0x80000000 0xad00000>;
+		};
+
+		/* the hypervisor's (uh.bin) early memory */
+		el2-earlymem@9fd800000 {
+			reg = <0x9 0xfd800000 0x2800000>;
+			no-map;
+		};
+	};
+
+	/*
+	 * As Samsung's exynos_reboot() does it: PMU SWRESET, bit 1. PSCI's way does
+	 * nothing under Samsung's monitor. Should this fail as well, the watchdog
+	 * restarts the phone (zz-f62-restart in the ztOS layer).
+	 */
+	restart {
+		compatible = "syscon-reboot";
+		regmap = <&pmu_system_controller>;
+		offset = <0x3a00>;
+		mask = <0x2>;
+		value = <0x2>;
+	};
+};
+
+/* This memory is now part of a bank Linux uses. Kept out of its cached mapping, so
+ * that a reset loses nothing of the log. */
+&{/reserved-memory/ramoops@eb308000} {
+	no-map;
+};
+
+/*
+ * Where S-Boot goes after a restart: INFORM3, with the values of Samsung's sec_reboot.c
+ * for this phone. uniLoader sets it to recovery at every start. An orderly restart
+ * overwrites that here; a crash, a hang and the watchdog leave it alone.
+ */
+&pmu_system_controller {
+	compatible = "samsung,exynos9820-pmu", "syscon", "simple-mfd";
+
+	reboot-mode {
+		compatible = "syscon-reboot-mode";
+		offset = <0x80c>;
+		mode-normal = <0x12345670>;
+		mode-system = <0x12345670>;
+		mode-recovery = <0x12345674>;
+		mode-download = <0x12345671>;
+	};
+};
+
+/*
+ * The processor's speed: the power firmware (APM), the mailbox that wakes it, and what
+ * f62_cpufreq needs to know. Nothing here does anything until its modules are loaded
+ * (f62-speed in the ztOS layer).
+ *
+ * From exynos9820-beyond1lte-{socle,dvfs}.dtsi of the S10 port. Compared on 29 December
+ * 2026 with the live tree of an SM-E625F (acpm_ipc: mailbox, SRAM, table at 0x7000,
+ * channel 0 for the speeds), and the three PLLs read on it: 1053, 1222 and 1378 MHz.
+ */
+/ {
+	firmware {
+		power-management {
+			compatible = "samsung,exynos9820-acpm-ipc";
+			mboxes = <&apm_mailbox>;
+			shmem = <&apm_sram>;
+
+			dvfs {
+				compatible = "ztos,f62-cpufreq";
+				ztos,acpm-channel = <0>;
+				ztos,fvmap = <0x29000>;	/* its table of speeds, in the SRAM */
+
+				small {
+					cpus = <&cpu0 &cpu1 &cpu2 &cpu3>;
+					ztos,pll = <0x1d020160>;	/* PLL_CPUCL0, or */
+					ztos,pll-mux = <0x1d021008>;	/* if bit 0 is set here */
+					ztos,pll-alt = <0x1d020100>;	/* APLL_CPUCL0 */
+				};
+
+				middle {
+					cpus = <&cpu4 &cpu5>;
+					ztos,pll = <0x1d030120>;
+				};
+
+				big {
+					cpus = <&cpu6 &cpu7>;
+					ztos,pll = <0x1d120120>;
+				};
+			};
+
+			/* f62_memory: the speed of memory and buses, from the same table */
+			memory-speed {
+				compatible = "ztos,f62-memory";
+				ztos,acpm-channel = <0>;
+				ztos,fvmap = <0x29000>;
+				ztos,clocks = <0x1a240000>;	/* the central clock block, which it only reads */
+			};
+
+			/* f62_powerchip: the clock and the vibration motor's supply. The chip
+			 * feeds the whole phone, so it is not described as a power chip. */
+			power-chip {
+				compatible = "ztos,f62-powerchip";
+				ztos,acpm-channel = <2>;	/* s2mps19mfd's */
+			};
+		};
+	};
+};
+
+&soc {
+	/* No compatible: "mmio-sram" would take it away from zpower.sh. */
+	apm_sram: sram@2039000 {
+		reg = <0x02039000 0x30000>;
+	};
+
+	/* Its clock is on, S-Boot and the firmware need it themselves. It is not described,
+	 * so that nothing here can ever switch it: the driver wants to see some clock. */
+	apm_mailbox: mailbox@15900000 {
+		compatible = "samsung,exynos9820-mbox", "samsung,exynos850-mbox";
+		reg = <0x15900000 0x1000>;
+		clocks = <&oscclk>;
+		clock-names = "pclk";
+		#mbox-cells = <0>;
+	};
+};
+
+/*
+ * The graphics chip and the screen, both as S-Boot leaves them: the chip at 156 MHz, the
+ * screen showing the framebuffer above. Nothing here does anything until the drivers are
+ * loaded (f62-graphics in the ztOS layer). Whether the chip has power is bit 0 of
+ * PMU 0x2104; without it, reading the chip would stop the phone.
+ *
+ * As in the S10 port (exynos9820-beyond1lte-gpu.dtsi and -decon.dtsi). Compared on
+ * 29 December 2026 with the live tree of an SM-E625F: mali@18500000 (its interrupts,
+ * gpu_pmu_status_reg_offset, gpu_dvfs_bl_config_clock), decon_f, dpp and dsim.
+ */
+&gpu {
+	samsung,pmu-syscon = <&pmu_system_controller 0x2104>;
+	status = "okay";
+};
+
+&soc {
+	display@19030000 {
+		compatible = "ztos,f62-display";
+		reg = <0x19030000 0x10000>, <0x19070000 0x7000>, <0x19080000 0x100>;
+	};
+};
+
+/*
+ * Wi-Fi and Bluetooth: one chip, the BCM4375B1, with one half on a PCI port and the other
+ * on a serial port. Nothing here does anything until the drivers are loaded (f62-wifi and
+ * f62-bluetooth in the ztOS layer).
+ *
+ * Both parts are the S10 port's. Compared on 30 December 2026, and the same: with
+ * LineageOS's kernel for the F62 the PCI port's clocks, switches and the tables for its
+ * physical layer; with the live tree of an SM-E625F every pin (gpf2-0, gpf2-2, gpg0-5;
+ * gpq0-0 to 3, gpm8-0, gpg2-0, gpa2-3), the serial port, its interrupt and its switch.
+ * The serial port's clock was read on the phone: PLL_SHARED2, 800 MHz, divided by 4.
+ */
+#include "exynos9820-beyond1lte-pcie.dtsi"
+
+&pcie_wlan {
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0x0 0x0 0x0 0x0 0x0>;
+		bus-range = <0x01 0xff>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "pci14e4,4475", "brcm,bcm4329-fmac";
+			reg = <0x10000 0x0 0x0 0x0 0x0>;
+			/* Each country by its two letters. The chip's file with their rules has no others:
+			 * tried on the phone, it takes IN and refuses IN-3 from the table in Samsung's driver. */
+			brcm,ccode-map-trivial;
+		};
+	};
+};
+
+#define BT_UART_HZ 200000000
+#define BT_MAX_SPEED 3000000
+#include "exynos9820-beyond1lte-bt.dtsi"
+
+&pinctrl_peric0 {	/* gpg2-0, by which Bluetooth is woken */
+	status = "okay";
+};
+
+/* What a core does per MHz, for the scheduler: Samsung's numbers for this phone */
+&cpu0 { capacity-dmips-mhz = <272>; };
+&cpu1 { capacity-dmips-mhz = <272>; };
+&cpu2 { capacity-dmips-mhz = <272>; };
+&cpu3 { capacity-dmips-mhz = <272>; };
+&cpu4 { capacity-dmips-mhz = <531>; };
+&cpu5 { capacity-dmips-mhz = <531>; };
+&cpu6 { capacity-dmips-mhz = <785>; };
+&cpu7 { capacity-dmips-mhz = <785>; };

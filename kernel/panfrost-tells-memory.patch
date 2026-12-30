@@ -1,0 +1,49 @@
+panfrost: tell the Galaxy F62's memory when the graphics chip works
+
+f62_memory keeps the memory slow until somebody needs it. The graphics chip does from the
+moment it is switched on until it has been idle long enough to be switched off again. On
+other machines there is no such function, and nothing changes.
+--- a/drivers/gpu/drm/panfrost/panfrost_device.c
++++ b/drivers/gpu/drm/panfrost/panfrost_device.c
+@@ -338,6 +338,17 @@
+ 	return err;
+ }
+ 
++/* The Galaxy F62's memory is slow as long as nobody needs it, see f62_memory. */
++static void tell_f62_memory(bool at_work)
++{
++	void (*need)(unsigned int who, bool at_work) = __symbol_get("f62_memory_need");
++
++	if (need) {
++		need(0, at_work);
++		__symbol_put("f62_memory_need");
++	}
++}
++
+ void panfrost_device_fini(struct panfrost_device *pfdev)
+ {
+ 	panfrost_gem_fini(pfdev);
+@@ -350,6 +361,7 @@
+ 	panfrost_clk_fini(pfdev);
+ 	panfrost_reset_fini(pfdev);
+ 	panfrost_pm_domain_fini(pfdev);
++	tell_f62_memory(false);	/* switched on to be taken out */
+ }
+ 
+ #define PANFROST_EXCEPTION(id) \
+@@ -491,6 +503,7 @@
+ 			goto err_bus_ace_clk;
+ 	}
+ 
++	tell_f62_memory(true);
+ 	panfrost_device_reset(pfdev, true);
+ 	panfrost_devfreq_resume(pfdev);
+ 
+@@ -520,6 +533,7 @@
+ 	panfrost_mmu_suspend_irq(pfdev);
+ 	panfrost_gpu_suspend_irq(pfdev);
+ 	panfrost_gpu_power_off(pfdev);
++	tell_f62_memory(false);
+ 
+ 	if (pfdev->comp->pm_features & BIT(GPU_PM_RT)) {
+ 		clk_disable(pfdev->bus_ace_clock);

@@ -1,0 +1,48 @@
+#!/bin/sh
+# Lets the parts of the Galaxy F62's chip rest that have nothing to do. S-Boot leaves all of
+# them on, and none stops its own clocks.
+#
+#   f62-rest          which of them do
+#   f62-rest start    let them (f62-rest.service, early in each start)
+#   f62-rest good     it went well (f62-good.timer after two minutes; switching off)
+#
+# Which of them may is in /etc/ztos/f62-rest. Without that file nothing is loaded.
+# When a start with the driver fails, see try.sh.
+P=/sys/module/f62_rest/parameters
+. /usr/local/lib/zboot/try.sh
+
+start() {
+	[ ! -e $P ] || { say "on already"; return 0; }
+	set -- $(grep -sv '^#' $ASKED | tail -n 1)
+	case ${1:-nothing} in
+	on) shift ;;
+	off) say "off, as $ASKED says"; return 0 ;;
+	*) [ ! -e $ASKED ] || { say "$ASKED says neither on nor off"; return 1; } ;;
+	esac
+	may f62_rest || return $(($? - 1))
+	load f62_rest "rest=$(echo "$*" | tr ' ' ',')" || return 1
+	not=
+	for n; do grep -q "^$n off\$\|^$n [1-9]" $P/rest || not="$not $n"; done
+	say "$(look)${not:+, not as asked:$not}"
+	[ -z "$not" ]
+}
+
+look() {
+	[ -e $P/rest ] || { echo "not loaded: every part of the chip is on, and none stops its own clocks"; return 0; }
+	set= off= on=
+	while read -r name what _; do
+		case $what in
+		off) off="$off $name" ;;
+		on) on="$on $name" ;;
+		[1-9]*) set="$set $name" ;;
+		esac
+	done < $P/rest
+	echo "Samsung's settings for:${set:- nothing}; switched off:${off:- nothing}; on:$on"
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

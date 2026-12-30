@@ -1,0 +1,4 @@
+# May the link to the Galaxy F62's storage sleep while nothing is read or written
+# (f62-storage)? on or off. After "on" may follow after how many ms it does, 150 without that.
+# It counts from the next start on.
+on

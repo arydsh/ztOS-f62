@@ -1,0 +1,4 @@
+# ztOS on the Galaxy F62: one ext4 file system on USERDATA. The boot image finds it
+# by its label and mounts it; this line only makes it writable afterwards. No other
+# partition of the phone belongs here.
+LABEL=ZR_ARCH  /  ext4  rw,relatime  0 1

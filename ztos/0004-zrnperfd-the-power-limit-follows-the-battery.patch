@@ -1,0 +1,76 @@
+Subject: [PATCH] zrnperfd: the power limit follows the size of the battery
+
+On battery the current is held under 1000 mA, which is right for the Galaxy S9: it would
+empty its 3000 mAh in three hours. The Galaxy F62's battery holds more than twice as
+much, and may give the same share of it.
+
+The limit is now a third of what the battery holds when new (charge_full_design, next to
+the current_now that is read already) in an hour, never less than the 1000 mA; the
+current at which a level is given back stays at 85 % of it.
+
+Applies to ztOS 0.2.3-BETA-1.3 (481382d), after 0003.
+---
+diff --git a/ztmetro/perfd/zrnperfd.c b/ztmetro/perfd/zrnperfd.c
+--- a/ztmetro/perfd/zrnperfd.c
++++ b/ztmetro/perfd/zrnperfd.c
+@@ -925,9 +925,10 @@
+  *   4 and the GPU at 60 % of its top    5 and the efficiency cores at 1.15 GHz
+  * Asked for 2026-10-26: "aggressively keep the power draw under 1000mA on
+  * normal operation". Plugged in, the current is the charger's, and the limit
+- * is off. */
++ * is off. These are the numbers of the S9 and its 3000 mAh, which would last three
++ * hours at the limit; a bigger battery may give as much more (power_limit). */
+ #define POWER_LIMIT_UA		1000000
+-#define POWER_RELEASE_UA	850000
++#define POWER_RELEASE_PERCENT	85
+ #define POWER_TAKE_MS		750
+ #define POWER_GIVE_MS		5000
+ #define POWER_LEVELS		5
+@@ -946,6 +947,29 @@
+ 	return t < p ? t : p;
+ }
+ 
++/* a third of what the battery holds when new, in an hour */
++static long power_limit(void) {
++	static long limit;
++	char path[256];
++	if (!limit) {
++		long full = 0;
++		snprintf(path, sizeof(path), "%s", perfial_battery_current());
++		char *name = strrchr(path, '/');
++		if (name) {
++			snprintf(name + 1, sizeof(path) - (name + 1 - path), "charge_full_design");
++			FILE *f = fopen(path, "r");
++			if (f) {
++				if (fscanf(f, "%ld", &full) != 1) full = 0;
++				fclose(f);
++			}
++		}
++		if (full <= 0) return POWER_LIMIT_UA;	/* the driver may still come */
++		limit = full / 3 > POWER_LIMIT_UA ? full / 3 : POWER_LIMIT_UA;
++		fprintf(stderr, "zrnperfd: the battery holds %ld mAh: power limit from %ld mA on\n", full / 1000, limit / 1000);
++	}
++	return limit;
++}
++
+ /* read the battery current and move the level; true if it moved */
+ static bool power_update(void) {
+ 	static long above_since, calm_since;
+@@ -964,7 +988,7 @@
+ 		}
+ 		ua = ua < 0 ? -ua : ua;		/* on battery every reading is a draw */
+ 		power_ua = power_ua ? power_ua + (ua - power_ua) / 4 : ua;
+-		if (power_ua > POWER_LIMIT_UA) {
++		if (power_ua > power_limit()) {
+ 			calm_since = 0;
+ 			if (!above_since) {
+ 				above_since = now;
+@@ -975,7 +999,7 @@
+ 			}
+ 		} else {
+ 			above_since = 0;
+-			if (power_ua < POWER_RELEASE_UA) {
++			if (power_ua < power_limit() / 100 * POWER_RELEASE_PERCENT) {
+ 				if (!calm_since) {
+ 					calm_since = now;
+ 				} else if (now - calm_since >= POWER_GIVE_MS && level > 0) {

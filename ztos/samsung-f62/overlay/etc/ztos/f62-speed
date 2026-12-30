@@ -1,0 +1,4 @@
+# The most the small, middle and big cores may run at, in MHz. This is all they can do; the
+# bootloader's own speeds are 1053 1222 1378. After a change: systemctl reload zboot-guards
+# Without this file the next start leaves the processor at the bootloader's speeds.
+1950 2400 2080

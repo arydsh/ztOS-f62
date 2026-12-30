@@ -1,0 +1,2 @@
+obj-m += f62_battery.o
+ccflags-y := -Werror

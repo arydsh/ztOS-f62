@@ -1,0 +1,156 @@
+Subject: [PATCH] settings: the Bluetooth page lists only devices, hears every tap and keeps what it pairs
+
+With BlueZ 5.88 "bluetoothctl info" also says "BREDR.Paired: no" and
+"LE.Paired: no". The page took these for the answer too, and showed each device
+two more times, as "no" and "audio-card".
+
+While the page looks for devices, eight of every fifteen seconds, a tap on a
+device or on the switch did nothing: bt_refresh() returned, and "pairing with ..."
+stayed on the screen. The search now ends for what is tapped, and that comes next.
+If pairing or connecting fails, the page says so.
+
+What was paired here was forgotten when it disconnected ("Paired: yes", "Bonded: no"):
+BlueZ 5.88 keeps a key only while the phone is "pairable", and without an agent that
+stays, which ztOS does not have, it is not. The page switches that on while it pairs.
+
+Devices that do not say their name are left out. There are many near most homes,
+and the list has room for 24.
+
+Applies to ztOS 0.2.3-BETA-1.3 (481382d).
+---
+--- a/ztmetro/settings/ztsettings.c
++++ b/ztmetro/settings/ztsettings.c
+@@ -2212,15 +2212,22 @@
+ 	char status[120];
+ } bt;
+ 
+-/* "yes|no", then "@devices" and one "MAC|name|paired|connected|icon" each */
++/* "yes|no", then "@devices" and one "MAC|name|paired|connected|icon" each.
++ * Those that do not say their name (it is their address then, with dashes) are
++ * left out (\? because ??- is another character in C). BlueZ 5.8x says
++ * "BREDR.Paired: no" and "LE.Paired: no" as well. */
+ #define BT_QUERY "p=$(bluetoothctl show 2>/dev/null | sed -n 's/.*Powered: //p'); echo \"${p:-no}\"; " \
+ 	"echo @devices; bluetoothctl devices 2>/dev/null | while read -r _ mac name; do " \
++	"case $name in ?\?-?\?-?\?-?\?-?\?-?\?) continue ;; esac; " \
+ 	"i=$(bluetoothctl info \"$mac\" 2>/dev/null); " \
+-	"echo \"$mac|$name|$(echo \"$i\" | sed -n 's/.*Paired: //p')|$(echo \"$i\" | sed -n 's/.*Connected: //p')|" \
++	"echo \"$mac|$name|$(echo \"$i\" | sed -n 's/^[[:space:]]*Paired: //p')|$(echo \"$i\" | sed -n 's/^[[:space:]]*Connected: //p')|" \
+ 	"$(echo \"$i\" | sed -n 's/.*Icon: //p')\"; done"
+ static FILE *bt_pipe;
+ static char bt_buf[8192];
+ static size_t bt_len;
++static char bt_next[600];	/* what was asked for during a look: it runs right after it */
++static struct bt_device bt_asked;	/* the device tapped on, as it was then (no mac: none) */
++static void bt_refresh(const char *first);
+ 
+ static void bt_parse(char *text) {
+ 	bool devices = false;
+@@ -2258,6 +2265,21 @@
+ 	}
+ }
+ 
++/* The look after a tap on a device: what came of it. */
++static void bt_outcome(void) {
++	const struct bt_device *now = &bt_asked;
++	if (!bt_asked.mac[0]) return;
++	for (int i = 0; i < bt.n; i++) {
++		if (strcmp(bt.dev[i].mac, bt_asked.mac) == 0) now = &bt.dev[i];
++	}
++	bt.status[0] = 0;
++	if (!bt_asked.connected && !now->connected) {
++		snprintf(bt.status, sizeof(bt.status), now->paired ? "could not connect to %.60s" :
++			"could not pair with %.60s", bt_asked.name);
++	}
++	bt_asked.mac[0] = 0;
++}
++
+ static void bt_ready(int fd, void *data) {
+ 	ssize_t n = read(fd, bt_buf + bt_len, sizeof(bt_buf) - 1 - bt_len);
+ 	if (n > 0) {
+@@ -2268,15 +2290,30 @@
+ 	pclose(bt_pipe);
+ 	bt_pipe = NULL;
+ 	bt_buf[bt_len] = 0;
+-	bt_parse(bt_buf);
+ 	bt.loading = false;
+ 	zmc_busy(false);
++	if (bt_next[0]) {	/* and this look is out of date */
++		char first[sizeof(bt_next)];
++		memcpy(first, bt_next, sizeof(first));
++		bt_next[0] = 0;
++		bt_refresh(first);
++		return;
++	}
++	bt_parse(bt_buf);
++	bt_outcome();
+ 	zmc_redraw();
+ }
+ 
+ /* Ask again, after running `first` (a shell command, or NULL). */
+ static void bt_refresh(const char *first) {
+-	if (bt_pipe) return;
++	if (bt_pipe) {
++		/* most of a look is the search: it ends for what is asked now */
++		if (first) {
++			snprintf(bt_next, sizeof(bt_next), "%s", first);
++			if (system("pkill -f '^bluetoothctl --timeout' 2>/dev/null") != 0) {}
++		}
++		return;
++	}
+ 	char command[2048];
+ 	snprintf(command, sizeof(command), "%s%s" BT_QUERY, first ? first : "", first ? "; " : "");
+ 	bt_pipe = popen(command, "r");
+@@ -2385,7 +2422,7 @@
+ 
+ /* While the page is open: look again every 15 s (8 s of searching). */
+ static void bt_tick(void) {
+-	if (zmc.page == PAGE_BLUETOOTH && bt.on && bt_menu < 0) {
++	if (zmc.page == PAGE_BLUETOOTH && bt.on && bt_menu < 0 && !bt_pipe) {
+ 		bt_refresh("bluetoothctl --timeout 8 scan on >/dev/null 2>&1");
+ 	}
+ }
+@@ -3742,7 +3779,7 @@
+ 		break;
+ 	case ACT_BT_POWER:
+ 		bt.on = !bt.on;
+-		bt.status[0] = 0;
++		bt.status[0] = bt_asked.mac[0] = 0;
+ 		bt_refresh(bt.on ? "bluetoothctl power on >/dev/null 2>&1; bluetoothctl discoverable on >/dev/null 2>&1; "
+ 			"bluetoothctl --timeout 8 scan on >/dev/null 2>&1" :
+ 			"bluetoothctl power off >/dev/null 2>&1");
+@@ -3767,7 +3804,9 @@
+ 		if (arg < 0 || arg >= bt.n || !bt_mac_ok(bt.dev[arg].mac)) break;
+ 		struct bt_device *d = &bt.dev[arg];
+ 		char cmd[400];
++		bt_asked = *d;
+ 		if (action == ACT_BT_FORGET) {
++			bt_asked.mac[0] = 0;
+ 			snprintf(cmd, sizeof(cmd), "bluetoothctl remove %s >/dev/null 2>&1", d->mac);
+ 			snprintf(bt.status, sizeof(bt.status), "forgot %.60s", d->name);
+ 		} else if (d->connected) {
+@@ -3777,9 +3816,13 @@
+ 			snprintf(cmd, sizeof(cmd), "bluetoothctl connect %s >/dev/null 2>&1", d->mac);
+ 			snprintf(bt.status, sizeof(bt.status), "connecting to %.60s…", d->name);
+ 		} else {
+-			/* headsets pair with "just works": no code to compare */
+-			snprintf(cmd, sizeof(cmd), "bluetoothctl --agent NoInputNoOutput pair %s >/dev/null 2>&1 && "
+-				"bluetoothctl trust %s >/dev/null 2>&1 && bluetoothctl connect %s >/dev/null 2>&1",
++			/* headsets pair with "just works": no code to compare. The key is
++			 * kept only if the phone is "pairable" then, which it never is by
++			 * itself (that takes an agent). Others still cannot pair with it. */
++			snprintf(cmd, sizeof(cmd), "bluetoothctl pairable on >/dev/null 2>&1; "
++				"bluetoothctl --agent NoInputNoOutput pair %s >/dev/null 2>&1 && "
++				"bluetoothctl trust %s >/dev/null 2>&1 && bluetoothctl connect %s >/dev/null 2>&1; "
++				"bluetoothctl pairable off >/dev/null 2>&1",
+ 				d->mac, d->mac, d->mac);
+ 			snprintf(bt.status, sizeof(bt.status), "pairing with %.60s…", d->name);
+ 		}
+@@ -4435,7 +4478,7 @@
+ 	}
+ 	if (page == PAGE_BLUETOOTH) {
+ 		/* found by others while it is open, and looking for them */
+-		bt.status[0] = 0;
++		bt.status[0] = bt_asked.mac[0] = 0;
+ 		bt_menu = -1;
+ 		bt_refresh("bluetoothctl discoverable on >/dev/null 2>&1; bluetoothctl --timeout 8 scan on >/dev/null 2>&1");
+ 		zmc_every(15000, bt_tick);

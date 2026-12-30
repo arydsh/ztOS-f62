@@ -1,0 +1,2 @@
+# the shell writes the brightness itself, as the user in the group "video"
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="f62-panel", RUN+="/usr/bin/chgrp video /sys%p/brightness", RUN+="/usr/bin/chmod g+w /sys%p/brightness"

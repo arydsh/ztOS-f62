@@ -1,0 +1,17 @@
+[Unit]
+Description=Galaxy F62: the speed of memory and buses
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target f62-speed.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-memory start
+ExecStop=/usr/local/sbin/f62-memory good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

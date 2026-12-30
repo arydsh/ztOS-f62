@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+/*
+ * Galaxy F62, touch test image: exynos9825-f62.dts plus the touchscreen, an
+ * S6SY771 at 0x48 on hsi2c_10.
+ *
+ * Adapted from exynos9820-beyond1lte-touch.dtsi of the Galaxy S10 port
+ * (github.com/x13alx/ztOS-beyond1lte, f7c94c8), which came from
+ * omonullos-beyondx. Compared on 29 December 2026 with the live tree of an
+ * SM-E625F: same chip, address, bus, pins, interrupt and coordinates.
+ *
+ * Its two supplies are left out, so this kernel cannot switch them. That is up
+ * to /bin/zpower:
+ *   tsp_io_ldo    LDO19M  1.8 V  as on the S10
+ *   tsp_avdd_ldo  LDO20M  3.0 V  the S10 has LDO27M here, which on the F62
+ *                                runs the vibration motor
+ *
+ * The bus is kept from its driver at startup (initramfs/pre-usb-touch.sh) until
+ * /bin/ztouch has set it up.
+ */
+
+#include "exynos9825-f62.dts"
+
+&pinctrl_alive {
+	touch_irq: touch-irq-pins {
+		samsung,pins = "gpa1-0";
+		samsung,pin-function = <0xf>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <0>;
+	};
+};
+
+&hsi2c_10 {
+	status = "okay";
+
+	touchscreen@48 {
+		compatible = "samsung,s6sy761";
+		reg = <0x48>;
+		interrupt-parent = <&gpa1>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_irq>;
+		/* sec,max_coords; the panel is 1080 x 2400 */
+		touchscreen-size-x = <4096>;
+		touchscreen-size-y = <4096>;
+	};
+};

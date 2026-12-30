@@ -1,0 +1,34 @@
+From 0d44d27a80d5aa05a71c5e7997cdf1c114179187 Mon Sep 17 00:00:00 2001
+From: Igor Belwon <igor.belwon@mentallysanemainliners.org>
+Date: Thu, 12 Nov 2026 18:03:15 +0100
+Subject: [PATCH] aarch64: Enable FPU on boot
+
+This is required for some boards with no bootloader or bad bootloaders.
+It does not hurt to re-enable it when it is already set. So, set it by
+default for all platforms.
+
+Signed-off-by: Igor Belwon <igor.belwon@mentallysanemainliners.org>
+---
+ arch/aarch64/start.S | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/aarch64/start.S b/arch/aarch64/start.S
+index de454f9..cc990c8 100644
+--- a/arch/aarch64/start.S
++++ b/arch/aarch64/start.S
+@@ -42,6 +42,12 @@ ENTRY(_start)
+ 	b       1b
+ 2:
+ 
++	/* Enable FPU */
++	mrs x0, cpacr_el1
++	orr x0, x0, #(3 << 20)
++	msr cpacr_el1, x0
++	isb
++
+ 	/* Fall through */
+ 	adrp    x0, dtb             /* Load page of dtb */
+ 	add     x0, x0, #:lo12:dtb  /* Add offset within the page */
+-- 
+2.53.0
+

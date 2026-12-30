@@ -1,0 +1,5 @@
+# ztOSCOR-U on the Galaxy F62: what is started and watched here.
+# kind|id|argument|title (see ztmetro/coru/components in ztOS)
+unit|zboot-guards.service||Boot guards (watchdog, temperature)
+unit|zrnperfd.service||Performance
+session|ztapps||App list

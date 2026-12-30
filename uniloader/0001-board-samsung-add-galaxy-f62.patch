@@ -1,0 +1,126 @@
+diff --git a/board/Kconfig b/board/Kconfig
+index 01c00b4..1375d7f 100644
+--- a/board/Kconfig
++++ b/board/Kconfig
+@@ -253,6 +253,13 @@ menu "Device Support"
+ 		help
+ 		  Say Y if you want to include support for Samsung Galaxy S8
+ 
++	config SAMSUNG_F62
++		bool "Support for Samsung Galaxy F62 / M62"
++		default n
++		depends on EXYNOS_9820
++		help
++		  Say Y if you want to include support for Samsung Galaxy F62 / M62
++
+ 	config SAMSUNG_G0S
+ 		bool "Support for Samsung Galaxy S22+"
+ 		default n
+diff --git a/board/Makefile b/board/Makefile
+index 1eae65d..7bd14cb 100644
+--- a/board/Makefile
++++ b/board/Makefile
+@@ -31,6 +31,7 @@ lib-$(CONFIG_SAMSUNG_A71) += samsung/board-a71.o
+ lib-$(CONFIG_SAMSUNG_BEYOND1LTE) += samsung/board-beyond1lte.o
+ lib-$(CONFIG_SAMSUNG_C1S) += samsung/board-c1s.o
+ lib-$(CONFIG_SAMSUNG_DREAMLTE) += samsung/board-dreamlte.o
++lib-$(CONFIG_SAMSUNG_F62) += samsung/board-f62.o
+ lib-$(CONFIG_SAMSUNG_G0S) += samsung/board-g0s.o
+ lib-$(CONFIG_SAMSUNG_GTA4XL) += samsung/board-gta4xl.o
+ lib-$(CONFIG_SAMSUNG_GTS8WIFI) += samsung/board-gts8wifi.o
+diff --git a/board/samsung/board-f62.c b/board/samsung/board-f62.c
+new file mode 100644
+index 0000000..f58cc83
+--- /dev/null
++++ b/board/samsung/board-f62.c
+@@ -0,0 +1,77 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Samsung Galaxy F62 (SM-E625F) and Galaxy M62 (SM-M625F), Exynos 9825
++ *
++ * Based on board-beyond1lte.c:
++ * Copyright (c) 2022, David Wronek <w.david0@protonmail.com>
++ * Copyright (c) 2024, Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
++ * Copyright (c) 2026, faveoled <faveoled@yandex.com>
++ */
++
++#include <board.h>
++#include <util.h>
++#include <drivers/framework.h>
++#include <lib/simplefb.h>
++
++#define REG(addr)		(*(volatile unsigned int *)(addr))
++
++#define DECON_F_BASE		0x19030000
++#define HW_SW_TRIG_CONTROL	0x70
++
++#define PMU_BASE		0x15860000
++#define INFORM2			0x808
++#define INFORM3			0x80c
++#define CLUSTER0_NONCPU_INT_EN	0x1244
++
++#define WDT_CLUSTER0_BASE	0x10050000
++#define WTCON			0x0
++#define WTDAT			0x4
++#define WTCNT			0x8
++
++/*
++ * If the kernel hangs, the watchdog resets the phone after 30 s and S-Boot
++ * starts recovery instead of trying BOOT again. Same writes as the Galaxy
++ * S10 port's uniloader-failsafe, which has them tested on the Exynos 9820.
++ */
++static void f62_arm_fallback(void)
++{
++	REG(PMU_BASE + INFORM2) = 0x12345678;	/* this was a reset */
++	REG(PMU_BASE + INFORM3) = 0x12345674;	/* next: recovery */
++	REG(PMU_BASE + CLUSTER0_NONCPU_INT_EN) |= 1u << 2;
++
++	REG(WDT_CLUSTER0_BASE + WTCON) = 0;
++	REG(WDT_CLUSTER0_BASE + WTDAT) = 23805;	/* 30 s at 26 MHz / 256 / 128 */
++	REG(WDT_CLUSTER0_BASE + WTCNT) = 23805;
++	REG(WDT_CLUSTER0_BASE + WTCON) = 0xff39;
++}
++
++int f62_init(void)
++{
++	f62_arm_fallback();
++
++	/* Allow framebuffer to be written to */
++	REG(DECON_F_BASE + HW_SW_TRIG_CONTROL) = 0x1281;
++	return 0;
++}
++
++static struct video_info f62_fb = {
++	.format = FB_FORMAT_ARGB8888,
++	.width = 1080,
++	.height = 2400,
++	.stride = 4,
++	.address = (void *)0xca000000
++};
++
++static const struct device f62_devices[] = {
++	{ "simplefb", &f62_fb, "fb" },
++};
++
++struct board_data board_ops = {
++	.name = "samsung-f62",
++	.ops = {
++		.early_init = f62_init,
++	},
++	.devices = f62_devices,
++	.num_devices = ARRAY_SIZE(f62_devices),
++	.quirks = 0
++};
+diff --git a/configs/f62_defconfig b/configs/f62_defconfig
+new file mode 100644
+index 0000000..a9d58cc
+--- /dev/null
++++ b/configs/f62_defconfig
+@@ -0,0 +1,7 @@
++CONFIG_POSITION_INDEPENDENT=y
++CONFIG_SIMPLE_FB=y
++CONFIG_EXYNOS_9820=y
++CONFIG_SAMSUNG_F62=y
++CONFIG_TEXT_BASE=0x89000000
++CONFIG_PAYLOAD_ENTRY=0x90000000
++CONFIG_RAMDISK_ENTRY=0x84000000

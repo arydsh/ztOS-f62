@@ -1,0 +1,13 @@
+# Who draws on the Galaxy F62 (f62-graphics):
+#
+#   on       the graphics chip, if it passes a small test at the start, into pictures that
+#            change places at the screen's own pace, 60 times a second
+#   screen   the processor, but into such pictures. Slower than "off"; to find out which of
+#            the two drivers is at fault
+#   off      the processor, into the one picture S-Boot set up
+#
+# If the screen stays dark: restart with the buttons within two minutes, and the next start
+# goes without all this. What follows the word goes to the screen's driver: sleep=0 only
+# switches the panel off instead of sending it to sleep, commands=0 not even that, and then
+# its brightness cannot be changed either.
+on

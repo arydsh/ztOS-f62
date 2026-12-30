@@ -1,0 +1,16 @@
+panfrost: a chip that claims to have more job slots than there can be
+
+js_features[] has room for 16. Registers that read as all ones, as those of a chip that is
+not there, make it 32, and what comes after the table is overwritten. Found in the
+emulator, where the kernel then crashed before it could say "GPU model not found".
+--- a/drivers/gpu/drm/panfrost/panfrost_gpu.c
++++ b/drivers/gpu/drm/panfrost/panfrost_gpu.c
+@@ -331,7 +331,7 @@
+ 	pfdev->features.as_present = gpu_read(pfdev, GPU_AS_PRESENT);
+ 
+ 	pfdev->features.js_present = gpu_read(pfdev, GPU_JS_PRESENT);
+-	num_js = hweight32(pfdev->features.js_present);
++	num_js = min_t(u32, hweight32(pfdev->features.js_present), ARRAY_SIZE(pfdev->features.js_features));
+ 	for (i = 0; i < num_js; i++)
+ 		pfdev->features.js_features[i] = gpu_read(pfdev, GPU_JS_FEATURES(i));
+ 

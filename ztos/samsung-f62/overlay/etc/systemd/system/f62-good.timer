@@ -1,0 +1,9 @@
+[Unit]
+Description=Galaxy F62: two minutes with its drivers
+
+[Timer]
+OnActiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

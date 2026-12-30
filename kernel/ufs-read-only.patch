@@ -1,0 +1,145 @@
+Subject: [PATCH] ufs: optional kernel-side read-only guard
+
+A test kernel for a phone must not be able to damage its storage. Marking the
+block devices read-only is not enough for that: SG_IO on a disk node sends raw
+SCSI commands whatever the flag says, and the driver sets device attributes by
+itself, some of which last (bActiveICCLevel, bMaxNumOfRTT).
+
+CONFIG_SCSI_UFSHCD_READ_ONLY makes the core refuse everything that is not known
+to leave data and lasting settings alone. tests/test-storage.sh tries it in
+QEMU, together with a kernel without it as the control.
+
+Applies to Linux 7.3.7.
+---
+--- a/drivers/ufs/core/Kconfig
++++ b/drivers/ufs/core/Kconfig
+@@ -8,6 +8,17 @@
+ #	Santosh Yaraganavi <santosh.sy@samsung.com>
+ #	Vinayak Holikatti <h.vinayak@samsung.com>
+ 
++config SCSI_UFSHCD_READ_ONLY
++	bool "Refuse everything that would change the UFS device"
++	help
++	  For test kernels on a phone whose storage must stay as it is. The
++	  driver then only sends commands known to change neither data nor
++	  lasting settings, whoever asks: a file system, a block device marked
++	  writable, or raw SCSI and UFS commands from user space. There is no
++	  parameter to turn this off.
++
++	  If unsure, say N.
++
+ config SCSI_UFS_BSG
+ 	bool "Universal Flash Storage BSG device node"
+ 	select BLK_DEV_BSGLIB
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -3082,6 +3082,76 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_SCSI_UFSHCD_READ_ONLY
++/*
++ * All that carries data or settings to the device goes through
++ * ufshcd_queuecommand() or ufshcd_queue_reserved_command(), raw commands from
++ * user space included, and both ask here first. The lists say what may pass:
++ * anything not known to be harmless is refused. Task management (abort, reset)
++ * has its own way out and can do neither.
++ */
++static bool ufshcd_ro_allows_cdb(const u8 *cdb)
++{
++	switch (cdb[0]) {
++	case TEST_UNIT_READY:
++	case REQUEST_SENSE:
++	case INQUIRY:
++	case REPORT_LUNS:
++	case MODE_SENSE:
++	case MODE_SENSE_10:
++	case READ_CAPACITY:
++	case SERVICE_ACTION_IN_16:	/* READ CAPACITY(16) */
++	case READ_6:
++	case READ_10:
++	case READ_16:
++	case START_STOP:		/* the device's power state */
++	case SYNCHRONIZE_CACHE:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static bool ufshcd_ro_allows_upiu(const struct utp_upiu_req *req)
++{
++	u8 idn = req->qr.idn;
++
++	if (req->header.transaction_code == UPIU_TRANSACTION_NOP_OUT)
++		return true;
++	if (req->header.transaction_code != UPIU_TRANSACTION_QUERY_REQ)
++		return false;
++
++	/* The three settings let through are back to default after a reset. */
++	switch (req->qr.opcode) {
++	case UPIU_QUERY_OPCODE_NOP:
++	case UPIU_QUERY_OPCODE_READ_DESC:
++	case UPIU_QUERY_OPCODE_READ_ATTR:
++	case UPIU_QUERY_OPCODE_READ_FLAG:
++	case UPIU_QUERY_OPCODE_AGGREGATED_READ:
++		return true;
++	case UPIU_QUERY_OPCODE_SET_FLAG:
++		return idn == QUERY_FLAG_IDN_FDEVICEINIT ||
++		       idn == QUERY_FLAG_IDN_BKOPS_EN;
++	case UPIU_QUERY_OPCODE_CLEAR_FLAG:
++		return idn == QUERY_FLAG_IDN_BKOPS_EN;
++	case UPIU_QUERY_OPCODE_WRITE_ATTR:
++		return idn == QUERY_ATTR_IDN_EE_CONTROL;
++	default:
++		return false;
++	}
++}
++#else
++static inline bool ufshcd_ro_allows_cdb(const u8 *cdb)
++{
++	return true;
++}
++
++static inline bool ufshcd_ro_allows_upiu(const struct utp_upiu_req *req)
++{
++	return true;
++}
++#endif
++
+ /**
+  * ufshcd_queuecommand - main entry point for SCSI requests
+  * @host: SCSI host pointer
+@@ -3097,6 +3167,15 @@
+ 	int err = 0;
+ 	struct ufs_hw_queue *hwq = NULL;
+ 
++	if (!ufshcd_ro_allows_cdb(cmd->cmnd)) {
++		dev_warn_ratelimited(hba->dev,
++				     "read-only: refused SCSI command 0x%02x\n",
++				     cmd->cmnd[0]);
++		scsi_build_sense(cmd, 0, DATA_PROTECT, 0x27, 0);
++		scsi_done(cmd);
++		return 0;
++	}
++
+ 	switch (hba->ufshcd_state) {
+ 	case UFSHCD_STATE_OPERATIONAL:
+ 		break;
+@@ -3179,6 +3258,16 @@
+ 	struct ufs_hw_queue *hwq =
+ 		hba->mcq_enabled ? ufshcd_mcq_req_to_hwq(hba, rq) : NULL;
+ 
++	if (!ufshcd_ro_allows_upiu(lrbp->ucd_req_ptr)) {
++		dev_warn(hba->dev,
++			 "read-only: refused setting (type 0x%02x, opcode 0x%x, idn 0x%02x)\n",
++			 lrbp->ucd_req_ptr->header.transaction_code,
++			 lrbp->ucd_req_ptr->qr.opcode, lrbp->ucd_req_ptr->qr.idn);
++		set_host_byte(cmd, DID_ERROR);
++		scsi_done(cmd);
++		return 0;
++	}
++
+ 	ufshcd_add_query_upiu_trace(hba, UFS_QUERY_SEND, lrbp->ucd_req_ptr);
+ 	ufshcd_send_command(hba, cmd, hwq);
+ 	return 0;

@@ -1,0 +1,15 @@
+# Late, so that a fault here is not blamed on the drivers loaded early (try.sh). The phone
+# can be used meanwhile.
+[Unit]
+Description=Galaxy F62: Wi-Fi
+After=f62-graphics.service greetd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-wifi start
+ExecStop=/usr/local/sbin/f62-wifi good
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

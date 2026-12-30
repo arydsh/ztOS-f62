@@ -1,0 +1,22 @@
+firmware: exynos-acpm: tell the mailbox core who says that a message is sent
+
+This driver calls mbox_client_txdone() itself after each message, but does not set
+knows_txdone. The first time that does no harm: the controller has neither an interrupt
+nor a way to ask for it, so the core starts with MBOX_TXDONE_BY_ACK. When a channel is
+given back, the core changes that to MBOX_TXDONE_BY_POLL. Whoever opens it next without
+knows_txdone gets a timer that was never set up, and the first message ends in a kernel
+fault in hrtimer_start_range_ns(). Unloading and loading this driver again is enough, or
+a start that failed half way and is tried again.
+
+Found by tests/run-emulator.py --speed.
+
+--- a/drivers/firmware/samsung/exynos-acpm.c
++++ b/drivers/firmware/samsung/exynos-acpm.c
+@@ -663,6 +663,7 @@
+ 		mutex_init(&achan->tx_lock);
+ 
+ 		cl->dev = dev;
++		cl->knows_txdone = true;
+ 
+ 		achan->chan = mbox_request_channel(cl, 0);
+ 		if (IS_ERR(achan->chan))

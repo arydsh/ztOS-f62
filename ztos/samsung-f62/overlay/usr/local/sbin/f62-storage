@@ -1,0 +1,44 @@
+#!/bin/sh
+# Lets the link to the Galaxy F62's storage sleep while nothing is read or written, as
+# Samsung's kernel does. The next read wakes it up. Without this it is awake all the time,
+# and so are the buses, see f62-memory.
+#
+#   f62-storage          does it sleep, and how often did it so far
+#   f62-storage start    let it (f62-storage.service, early in each start)
+#   f62-storage stop     keep it awake, until the next start
+#   f62-storage good     it went well (f62-good.timer after two minutes; switching off)
+#
+# Whether it may is in /etc/ztos/f62-storage. Without that file it stays awake.
+# When a start with this fails, see try.sh.
+SLEEPS=/sys/module/ufs_exynos9820/parameters/sleeps
+for D in /sys/module/ufs_exynos9820/drivers/*/*/clkgate_enable; do D=${D%/*}; done	# there is one
+. /usr/local/lib/zboot/try.sh
+
+start() {
+	[ -e $D/clkgate_enable ] && [ -e $SLEEPS ] || { say "with this boot image it stays awake"; return 0; }
+	[ "$(cat $D/clkgate_enable)" = 0 ] || { say "it may already"; return 0; }
+	set -- $(grep -sv '^#' $ASKED | tail -n 1)
+	case ${1:-nothing} in
+	on) ;;
+	off) say "off, as $ASKED says"; return 0 ;;
+	*) [ ! -e $ASKED ] || { say "$ASKED says neither on nor off"; return 1; } ;;
+	esac
+	case ${2:-150} in *[!0-9]*) say "$ASKED: $2 is no number of ms"; return 1 ;; esac
+	may || return $(($? - 1))
+	echo "${2:-150}" > $D/clkgate_delay_ms && echo 1 > $D/clkgate_enable || { say "it cannot be set"; return 1; }
+	say "it may sleep after ${2:-150} ms"
+}
+
+look() {
+	[ -e $D/clkgate_enable ] && [ -e $SLEEPS ] || { echo "with this boot image it never sleeps"; return 0; }
+	[ "$(cat $D/clkgate_enable)" = 1 ] && echo "it may sleep after $(cat $D/clkgate_delay_ms) ms" || echo "it stays awake"
+	echo "it did $(cat $SLEEPS) times since the start"
+}
+
+case ${1:-} in
+start) start ;;
+stop) echo 0 > $D/clkgate_enable ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

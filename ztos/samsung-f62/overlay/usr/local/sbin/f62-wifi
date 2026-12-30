@@ -1,0 +1,117 @@
+#!/bin/sh
+# Wi-Fi of the Galaxy F62: a BCM4375, on a link of its own that S-Boot leaves switched off.
+#
+#   f62-wifi          is it on, and how good is the connection
+#   f62-wifi start    load the drivers (f62-wifi.service, when the rest is up)
+#   f62-wifi good     it went well (f62-good.timer after two minutes; switching off)
+#
+# Whether it is used is in /etc/ztos/f62-wifi. Without that file nothing is loaded.
+# When a start with the drivers fails, see try.sh.
+#
+# The chip's driver would ask the kernel to look for its other half, brcmfmac-wcc, which is
+# not where the kernel looks. So everything is loaded before the chip is switched on.
+CHIP=/sys/bus/pci/devices/0000:01:00.0
+P=/sys/module/pcie_exynos9820/parameters
+. /usr/local/lib/zboot/try.sh
+
+interface() { for i in $CHIP/net/*; do [ ! -e "$i" ] || { echo "${i##*/}"; return 0; }; done; return 1; }
+let_go() { [ ! -e $CHIP/driver ] || echo "${CHIP##*/}" > /sys/bus/pci/drivers/brcmfmac/unbind; }
+
+runs() {	# wait for the chip, which gets its firmware meanwhile. If it does not start, $why
+	left=300
+	until interface > /dev/null; do
+		if [ ! -e $CHIP ]; then why="the chip does not answer"; return 1; fi
+		if [ ! -e $CHIP/driver ] && [ $left -le 295 ]; then why="its driver gave up"; return 1; fi
+		if [ $left = 0 ]; then why="it did not start within 30 s"; return 1; fi
+		left=$((left - 1))
+		sleep 0.1
+	done
+}
+
+again() {	# switch the chip off and on, and join the link anew. The S10 needed that now and then
+	say "$why: once more"
+	let_go
+	[ ! -e $CHIP ] || echo 1 > $CHIP/remove
+	echo 1 > $P/relink && echo 1 > /sys/bus/pci/rescan
+}
+
+own_address() {	# the maker's is the same in every phone. This is done before anything uses the chip
+	mkdir -p /run/systemd/network
+	cat > /run/systemd/network/10-f62-wifi.link <<-END
+		[Match]
+		MACAddress=00:90:4c:30:50:01 00:90:4c:12:d0:01
+
+		[Link]
+		NamePolicy=keep kernel database onboard slot path
+		MACAddress=$(made_up)
+	END
+	udevadm control --reload
+}
+
+country() {	# the one whose time zone the phone has, also by an old name such as Asia/Calcutta
+	zone=$(readlink -f /etc/localtime)
+	(cd /usr/share/zoneinfo/ && awk -v z="${zone#*/zoneinfo/}" \
+		'FNR == NR { if ($1 == "L" && $3 == z) z = $2; next } $3 == z { print $1 }' tzdata.zi zone.tab)
+}
+
+start() {
+	[ ! -e $P ] || { say "on already"; return 0; }
+	set -- $(grep -sv '^#' $ASKED | tail -n 1)
+	how=${1:-nothing} land=${2:-}
+	case $how in
+	on | dry) ;;
+	off) say "off, as $ASKED says"; return 0 ;;
+	*) [ ! -e $ASKED ] || { say "$ASKED says neither on nor dry nor off"; return 1; } ;;
+	esac
+	may pcie-exynos9820 || return $(($? - 1))
+	lasted
+	if [ $how = dry ]; then
+		load pcie-exynos9820 dry=1 && rmmod pcie_exynos9820
+		good
+		say "only looked: $(dmesg | sed -n 's/^.*pcie-exynos9820 [^ ]*: //p' | tail -n 1)"
+		return 0
+	fi
+
+	own_address
+	# 0x10 is Wi-Fi Direct. ztOS does not use it, and this chip never answers when it is asked to
+	# set that up: Wi-Fi would wait 1.5 s for it each time it is switched on
+	for m in cfg80211 brcmutil "brcmfmac feature_disable=0x10" brcmfmac-wcc "pcie-exynos9820 dry=0"; do
+		load $m || { good; return 1; }
+	done
+	runs || { again && runs; }
+	ok=$?
+	read -r module < /sys/module/brcmfmac/parameters/otp_module
+	case $module in [1-9]*-[1-9]*) echo "$module" > ${KEPT%/*}/module ;; esac	# for f62-bluetooth
+	if [ $ok != 0 ]; then
+		let_go && good	# nothing is left that could stop the phone
+		say "off, because $why"
+		return 1
+	fi
+
+	udevadm settle -t 10	# until it has its name and its address
+	name=$(interface)
+	[ -n "$land" ] || land=$(country)
+	[ -z "$land" ] || iw reg set "$land" || say "the rules of $land could not be set"
+	case $(cat "/sys/class/net/$name/address") in 00:90:4c:*) say "its address is one that other phones have too" ;; esac
+	say "on: $name, module ${module:-unknown}, by the rules of ${land:-no country in particular}"
+}
+
+look() {
+	name=$(interface) || { echo "Wi-Fi is not on: $(said | grep . || echo nothing was loaded)"; return 0; }
+	rules="the rules of $(iw reg get | sed -n 's/^country \(..\):.*/\1/p' | head -n 1)"
+	! dmesg | grep -q 'Firmware rejected country' || rules="its own rules, not $rules"
+	echo "the chip is on, in a module $(grep . /sys/module/brcmfmac/parameters/otp_module || echo unknown), by $rules"
+	# what it saw is forgotten after half a minute. While somebody else looks around, this may not
+	iw dev "$name" link | grep -q ^Connected || iw dev "$name" scan > /dev/null 2>&1 || sleep 3
+	near=$(iw dev "$name" scan dump | grep -c '^BSS ')
+	iw dev "$name" link | awk -v near="$near" '
+		/freq:/ { at = int($2) } /signal:/ { signal = $2 } /tx bitrate:/ { speed = $3 }
+		END { print (at ? "connected at " at " MHz, " signal " dBm, " speed " MBit/s" : "not connected") ", " near " networks in reach" }'
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

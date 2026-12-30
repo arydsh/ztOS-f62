@@ -1,0 +1,50 @@
+#!/bin/sh
+# The speed of the Galaxy F62's processor. Without the drivers loaded here it keeps what
+# S-Boot started it with, about half of what it can do.
+#
+#   f62-speed          how fast it runs, how fast it may, and how warm the phone is
+#   f62-speed start    load the drivers (f62-speed.service, early in each start)
+#   f62-speed good     it went well (f62-good.timer after two minutes; switching off)
+#
+# /etc/ztos/f62-speed has the most the small, middle and big cores may run at, in MHz, for
+# example "1950 2400 2080", which is all they can do. Without that file nothing is loaded.
+# After a change: systemctl reload zboot-guards
+# From there on the heat guard decides, by the temperature (zguard.c in f62-port/ztos).
+# When a start with the drivers fails, see try.sh.
+P=/sys/module/f62_cpufreq/parameters
+. /usr/local/lib/zboot/try.sh
+
+start() {
+	[ ! -e $P ] || { say "it is on already"; return 0; }
+	may f62_cpufreq || return $(($? - 1))
+
+	# Linux runs whatever is urgent at full speed, however little it has to do. The heat
+	# guard is, a hundred times a second. Android turns that off as well.
+	echo 0 > /proc/sys/kernel/sched_util_clamp_min_rt_default
+	for m in exynos-mailbox acpm-protocol "f62_cpufreq send=1"; do
+		f=${m%% *}
+		[ -e "/sys/module/$(echo "$f" | tr - _)" ] && continue
+		insmod "$FROM/$f.ko" ${m#"$f"} || { say "$f.ko was not loaded"; return 1; }
+	done
+	[ -e /sys/devices/system/cpu/cpufreq/policy6 ] || { say "the driver did not start"; return 1; }
+	say "on, up to $(grep -v '^#' $ASKED | tail -n 1) MHz"
+}
+
+look() {
+	[ -e $P/now_khz ] || { echo "not loaded: the processor runs at S-Boot's speeds, 1053, 1222 and 1378 MHz"; return 0; }
+	set -- $(cat $P/now_khz $P/limit_khz)
+	for group in small middle big; do
+		[ "$1" = 0 ] && now="switched off" || now="$(($1 / 1000)) MHz"
+		echo "$group cores: $now, may run at $(($4 / 1000)) MHz"
+		shift
+	done
+	[ "$(cat $P/send) $(cat $P/stopped)" = "Y N" ] || echo "but nothing is changed: send=$(cat $P/send) stopped=$(cat $P/stopped)"
+	echo "the slowest change took $(cat $P/slowest_us) us; $(cat /run/zguard/state)"
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

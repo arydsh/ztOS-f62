@@ -1,0 +1,18 @@
+# After the memory's speed, which is told from the first sleep on
+[Unit]
+Description=Galaxy F62: let the storage sleep in between
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target f62-memory.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-storage start
+ExecStop=/usr/local/sbin/f62-storage good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,8 @@
+# The speed of the Galaxy F62's memory, and of the buses between its parts (f62-memory): on
+# or off. With off they run at full speed all the time.
+#
+# After "on" this may follow, on the same line:
+#   least=546000,200000,534000   how slow the memory, the buses and the display's clock may get,
+#                                in kHz. Without it these are 421000,200000,534000
+# It counts from the next start on.
+on

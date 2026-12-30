@@ -1,0 +1,20 @@
+# Takes over from the boot image, which stops its own guards right before it hands
+# over: the watchdog restarts the phone unless this runs within about a minute.
+[Unit]
+Description=Galaxy F62: watchdog and heat guard
+DefaultDependencies=no
+Before=sysinit.target
+IgnoreOnIsolate=yes
+# No Conflicts=shutdown.target, on purpose: a slow shutdown needs the watchdog
+# reloaded too. systemd ends it with the last programs, right before the kernel stops.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/lib/zboot/zguard
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=sysinit.target

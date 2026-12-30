@@ -1,0 +1,8 @@
+# Wi-Fi of the Galaxy F62 (f62-wifi):
+#
+#   on     by the rules of the country whose time zone the phone has. By those of another: on DE
+#   dry    its driver only says what it would do (dmesg)
+#   off    nothing is loaded
+#
+# It counts from the next start on.
+on

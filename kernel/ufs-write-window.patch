@@ -1,0 +1,152 @@
+Subject: [PATCH] ufs: read-only guard: let writes to one partition through
+
+ztOS lives on the USERDATA partition of a Galaxy F62. Everything else on the
+phone's storage is as precious as before: the bootloader, the modem's data with
+the phone's IMEI, the partition table itself.
+
+CONFIG_SCSI_UFSHCD_WRITE_WINDOW lets plain writes to one range of blocks of one
+logical unit through the read-only guard. The range is given once after each
+start, by the boot image, before anything of the installed system runs. All other
+commands stay as the guard has them. tests/test-storage.py tries it in QEMU.
+
+Applies to Linux 7.3.7 with ufs-read-only.patch.
+---
+--- a/drivers/ufs/core/Kconfig
++++ b/drivers/ufs/core/Kconfig
+@@ -16,6 +16,23 @@
+ 	  lasting settings, whoever asks: a file system, a block device marked
+ 	  writable, or raw SCSI and UFS commands from user space. There is no
+ 	  parameter to turn this off.
++
++	  If unsure, say N.
++
++config SCSI_UFSHCD_WRITE_WINDOW
++	bool "Except for writes to one range of blocks, named once"
++	depends on SCSI_UFSHCD_READ_ONLY
++	help
++	  Lets WRITE(10) and WRITE(16) through to one range of blocks of one
++	  logical unit, such as the partition a system is installed on. User
++	  space names it, in the unit's own blocks:
++
++	    echo "<unit> <first block> <number of blocks>" > \
++	      /sys/module/ufshcd_core/parameters/write_window
++
++	  This works once after each start. Nothing can move, widen or close
++	  the range afterwards. Before that, and for every other command, the
++	  device is read-only as above.
+ 
+ 	  If unsure, say N.
+ 
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -3112,6 +3112,89 @@
+ 	}
+ }
+ 
++#ifdef CONFIG_SCSI_UFSHCD_WRITE_WINDOW
++/* The one range of blocks that may be written; does not change once open. */
++static struct {
++	bool open;
++	u64 lun, first, blocks;
++} ufshcd_window;
++
++static int ufshcd_window_set(const char *val, const struct kernel_param *kp)
++{
++	u64 lun, first, blocks;
++	int end = 0;
++
++	/* kernel_param_lock() is held, so there is one caller at a time */
++	if (ufshcd_window.open)
++		return -EPERM;
++	if (sscanf(val, "%llu %llu %llu %n", &lun, &first, &blocks, &end) != 3 ||
++	    val[end])
++		return -EINVAL;
++	if (lun >= UFS_UPIU_MAX_UNIT_NUM_ID || !blocks || first > U32_MAX ||
++	    blocks > U32_MAX)
++		return -EINVAL;
++
++	ufshcd_window.lun = lun;
++	ufshcd_window.first = first;
++	ufshcd_window.blocks = blocks;
++	/* pairs with the acquire in ufshcd_window_allows() */
++	smp_store_release(&ufshcd_window.open, true);
++	pr_info("ufshcd: unit %llu: blocks %llu to %llu may be written, nothing else\n",
++		lun, first, first + blocks - 1);
++	return 0;
++}
++
++static int ufshcd_window_get(char *buffer, const struct kernel_param *kp)
++{
++	if (!ufshcd_window.open)
++		return sysfs_emit(buffer, "none\n");
++	return sysfs_emit(buffer, "%llu %llu %llu\n", ufshcd_window.lun,
++			  ufshcd_window.first, ufshcd_window.blocks);
++}
++
++static const struct kernel_param_ops ufshcd_window_ops = {
++	.set = ufshcd_window_set,
++	.get = ufshcd_window_get,
++};
++
++module_param_cb(write_window, &ufshcd_window_ops, NULL, 0600);
++MODULE_PARM_DESC(write_window,
++		 "The only blocks that may be written: \"unit first number\", set once");
++
++static bool ufshcd_window_allows(const struct scsi_cmnd *cmd)
++{
++	const u8 *cdb = cmd->cmnd;
++	u64 first;
++	u32 blocks;
++
++	/* pairs with the release in ufshcd_window_set() */
++	if (!smp_load_acquire(&ufshcd_window.open) ||
++	    cmd->device->lun != ufshcd_window.lun)
++		return false;
++
++	switch (cdb[0]) {
++	case WRITE_10:
++		first = get_unaligned_be32(&cdb[2]);
++		blocks = get_unaligned_be16(&cdb[7]);
++		break;
++	case WRITE_16:
++		first = get_unaligned_be64(&cdb[2]);
++		blocks = get_unaligned_be32(&cdb[10]);
++		break;
++	default:
++		return false;
++	}
++
++	return blocks <= ufshcd_window.blocks && first >= ufshcd_window.first &&
++	       first - ufshcd_window.first <= ufshcd_window.blocks - blocks;
++}
++#else
++static inline bool ufshcd_window_allows(const struct scsi_cmnd *cmd)
++{
++	return false;
++}
++#endif
++
+ static bool ufshcd_ro_allows_upiu(const struct utp_upiu_req *req)
+ {
+ 	u8 idn = req->qr.idn;
+@@ -3141,6 +3224,11 @@
+ 	}
+ }
+ #else
++static inline bool ufshcd_window_allows(const struct scsi_cmnd *cmd)
++{
++	return true;
++}
++
+ static inline bool ufshcd_ro_allows_cdb(const u8 *cdb)
+ {
+ 	return true;
+@@ -3167,7 +3255,7 @@
+ 	int err = 0;
+ 	struct ufs_hw_queue *hwq = NULL;
+ 
+-	if (!ufshcd_ro_allows_cdb(cmd->cmnd)) {
++	if (!ufshcd_ro_allows_cdb(cmd->cmnd) && !ufshcd_window_allows(cmd)) {
+ 		dev_warn_ratelimited(hba->dev,
+ 				     "read-only: refused SCSI command 0x%02x\n",
+ 				     cmd->cmnd[0]);

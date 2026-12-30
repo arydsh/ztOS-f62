@@ -1,0 +1,18 @@
+# Early, so that ztOS's programs find the battery when they start.
+[Unit]
+Description=Galaxy F62: the battery
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-battery start
+ExecStop=/usr/local/sbin/f62-battery good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

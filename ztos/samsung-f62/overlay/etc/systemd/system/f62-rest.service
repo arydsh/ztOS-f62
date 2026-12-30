@@ -1,0 +1,17 @@
+[Unit]
+Description=Galaxy F62: let the parts of the chip rest that nothing uses
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target f62-storage.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-rest start
+ExecStop=/usr/local/sbin/f62-rest good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

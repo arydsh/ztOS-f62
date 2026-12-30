@@ -1,0 +1,8 @@
+# The Galaxy F62's own clock and its vibration motor (f62-clock): on or off.
+#
+# After "on" these may follow, on the same line:
+#   spin_ms=45     the motor needs a moment to get going. It runs on for so many ms after a
+#                  pulse of full strength, and less after a weaker one: more is felt better
+#
+# How strong each kind of touch is, is up to ztOS's settings. It counts from the next start on.
+on

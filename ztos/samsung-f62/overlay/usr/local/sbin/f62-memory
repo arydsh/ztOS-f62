@@ -1,0 +1,55 @@
+#!/bin/sh
+# The speed of the Galaxy F62's memory, and of the buses between its parts. Without the
+# driver loaded here they run at full speed all the time, as S-Boot leaves them, and that
+# costs a good part of the battery.
+#
+#   f62-memory          how fast they are, for whom, and how long they were how fast
+#   f62-memory start    load the driver (f62-memory.service, early in each start)
+#   f62-memory good     it went well (f62-good.timer after two minutes; switching off)
+#
+# Which of them is in /etc/ztos/f62-memory. Without that file nothing is loaded.
+# When a start with the driver fails, see try.sh.
+P=/sys/module/f62_memory/parameters
+. /usr/local/lib/zboot/try.sh
+
+start() {
+	[ ! -e $P ] || { say "on already"; return 0; }
+	set -- $(grep -sv '^#' $ASKED | tail -n 1)
+	case ${1:-nothing} in
+	on) shift ;;
+	off) say "off, as $ASKED says"; return 0 ;;
+	*) [ ! -e $ASKED ] || { say "$ASKED says neither on nor off"; return 1; } ;;
+	esac
+	may f62_memory || return $(($? - 1))
+	for m in exynos-mailbox acpm-protocol; do	# the way to the power firmware, see f62-speed
+		[ -e "/sys/module/$(echo $m | tr - _)" ] || insmod "/run/zboot.speed/$m.ko" || { say "$m was not loaded"; return 1; }
+	done
+	load f62_memory send=1 "$@" || return 1
+	now=$(cat $P/now_khz 2> /dev/null) || { say "the driver did not start"; return 1; }
+	say "on, now at ${now%% *} kHz"
+}
+
+look() {
+	now=$(cat $P/now_khz 2> /dev/null) || { echo "not loaded: memory and buses run at full speed all the time, 2093 and 534 MHz"; return 0; }
+	set -- $now
+	echo "memory $(($1 / 1000)) MHz, buses $(($2 / 1000)) MHz, the display's clock $(($3 / 1000)) MHz"
+	echo "at work: $(sed 's/ 1\b/ yes/g; s/ 0\b/ no/g; s/000\b//g; s/cores/cores at/; s/,/ MHz,/' $P/need)"
+	while read -r part times; do
+		all=0 line=
+		for t in $times; do all=$((all + ${t#*=})); done
+		for t in $times; do
+			[ $((${t#*=} * 100)) -lt $((all + 1)) ] || line="$line, $((${t#*=} * 100 / all)) % at $((${t%%=*} / 1000))"
+		done
+		[ -z "$line" ] && line=" not known yet" || line="${line#,} MHz"
+		echo "$part since the start:$line"
+	done < $P/spent
+	[ "$(cat $P/send) $(cat $P/stopped)" = "Y N" ] || echo "but nothing is changed: send=$(cat $P/send) stopped=$(cat $P/stopped)"
+	echo "$(cat $P/changes) changes, the slowest took $(cat $P/slowest_us) us"
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

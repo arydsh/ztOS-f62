@@ -1,0 +1,28 @@
+panfrost: the Mali-G76 r1p0 loses cache lines like r0p0
+
+The Galaxy S10 port has the workaround for r0p0 only, its chip's revision
+(kernel/beyond1lte/panfrost/7.3/0003). Arm's driver for the F62 (bv_r32p1,
+mali_base_hwconfig_issues.h, base_hw_issues_tGOx_r1p0) lists TTRX_921 for both.
+--- a/drivers/gpu/drm/panfrost/panfrost_issues.h
++++ b/drivers/gpu/drm/panfrost/panfrost_issues.h
+@@ -265,6 +265,9 @@
+ #define hw_issues_g76_r0p0 (\
+ 	BIT_ULL(HW_ISSUE_TTRX_921))
+ 
++#define hw_issues_g76_r1p0 (\
++	BIT_ULL(HW_ISSUE_TTRX_921))
++
+ #define hw_issues_g57 (\
+ 	BIT_ULL(HW_ISSUE_TTRX_2968_TTRX_3162) | \
+ 	BIT_ULL(HW_ISSUE_TTRX_3076))
+--- a/drivers/gpu/drm/panfrost/panfrost_gpu.c
++++ b/drivers/gpu/drm/panfrost/panfrost_gpu.c
+@@ -263,7 +263,7 @@
+ 	GPU_MODEL(g72, 0x6001),
+ 	GPU_MODEL(g51, 0x7000),
+ 	GPU_MODEL(g76, 0x7001,
+-		GPU_REV(g76, 0, 0)),
++		GPU_REV(g76, 0, 0), GPU_REV(g76, 1, 0)),
+ 	GPU_MODEL(g52, 0x7002),
+ 	GPU_MODEL(g31, 0x7003,
+ 		GPU_REV(g31, 1, 0)),

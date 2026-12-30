@@ -1,0 +1,19 @@
+# Before the start picture, which is drawn into the screen's picture of that moment, and
+# before the shell. The rest of the start does not wait for it.
+[Unit]
+Description=Galaxy F62: the graphics chip and the screen
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target
+Before=ztos-splash.service greetd.service shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-graphics start
+ExecStop=/usr/local/sbin/f62-graphics good
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

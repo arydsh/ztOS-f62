@@ -1,0 +1,8 @@
+# Bluetooth of the Galaxy F62 (f62-bluetooth):
+#
+#   on          the chip stays awake
+#   on sleep    it may sleep when there is nothing to do, which nobody has tried on this phone
+#   off         nothing is loaded
+#
+# It counts from the next start on.
+on

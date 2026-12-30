@@ -1,0 +1,16 @@
+# After Wi-Fi, which finds out whose firmware the chip needs, and before ztOS's own Bluetooth
+# service: the chip has no address until f62-bluetooth gives it one.
+[Unit]
+Description=Galaxy F62: Bluetooth
+After=f62-graphics.service greetd.service f62-wifi.service
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-bluetooth start
+ExecStop=/usr/local/sbin/f62-bluetooth good
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

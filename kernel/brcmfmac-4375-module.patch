@@ -1,0 +1,119 @@
+brcmfmac: the BCM4375 of a Galaxy phone, with the radio settings of its own module
+
+Samsung builds these phones with the module of one maker or another, and has a settings
+file (nvram) for each. Its driver reads from the chip's one-time memory which one it is,
+on the F62 with the registers and values used here (LineageOS's kernel for the F62,
+drivers/net/wireless/broadcom/bcmdhd_101_16/dhd_custom_cis.c). The driver of Linux does the
+same for Apple's computers, but knows nothing of this chip's memory.
+
+Now it asks for brcm/brcmfmac4375-pcie.<phone>-<maker>-<revision>.txt, for example
+brcmfmac4375-pcie.samsung,f62-33-51.txt, and does not start the chip without it. Found by
+the name are only the phone's own files, never those of another module.
+/sys/module/brcmfmac/parameters/otp_module has maker and revision; the Bluetooth half of
+the chip needs them for its file too.
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -1960,6 +1960,22 @@
+ 
+ #define BRCMF_OTP_VENDOR_HDR	0x00000008
+ 
++/* The BCM4375 of a Galaxy phone sits on a module, of which there are several, each with
++ * its own radio settings. Which one it is stands in the chip's one-time memory. These are
++ * the registers and values of Samsung's driver, see brcmf_pcie_read_module().
++ */
++#define BRCMF_4375_GCI_OTPCTRL1		0x324
++#define BRCMF_4375_OTPCTRL1_READ	0x00fa0000
++#define BRCMF_4375_PMU_MIN_RES		0x618
++#define BRCMF_4375_MIN_RES_READ		0x0e4fffff
++#define BRCMF_4375_GCI_CIS		0x1120
++#define BRCMF_4375_CIS_WORDS		22
++#define BRCMF_4375_CIS_MODULE		0x81
++
++static char brcmf_otp_module[16];
++module_param_string(otp_module, brcmf_otp_module, sizeof(brcmf_otp_module), 0444);
++MODULE_PARM_DESC(otp_module, "BCM4375: maker and revision of the module, as found in the chip (to read)");
++
+ static int
+ brcmf_pcie_parse_otp_sys_vendor(struct brcmf_pciedev_info *devinfo,
+ 				u8 *data, size_t size)
+@@ -2083,6 +2099,51 @@
+ 	return ret;
+ }
+ 
++/* As read_otp_from_bp() and dhd_parse_board_information_bcm() in Samsung's driver
++ * (bcmdhd_101_16/dhd_custom_cis.c) do it: let the one-time memory be read, keep the clock
++ * on that this needs, read, and put both registers back.
++ */
++static int brcmf_pcie_read_module(struct brcmf_pciedev_info *devinfo)
++{
++	struct brcmf_core *gci = brcmf_chip_get_core(devinfo->ci, BCMA_CORE_GCI);
++	struct brcmf_core *pmu = brcmf_chip_get_pmu(devinfo->ci);
++	__le32 raw[BRCMF_4375_CIS_WORDS];
++	const u8 *cis = (const u8 *)raw;
++	u32 reg[2], old[2];
++	size_t p;
++	int i;
++
++	strscpy(brcmf_otp_module, "unknown");
++	if (!gci || !pmu) {
++		pci_err(devinfo->pdev, "no way to its one-time memory\n");
++		return 0;
++	}
++
++	reg[0] = gci->base + BRCMF_4375_GCI_OTPCTRL1;
++	reg[1] = pmu->base + BRCMF_4375_PMU_MIN_RES;
++	for (i = 0; i < 2; i++) {
++		old[i] = brcmf_pcie_buscore_read32(devinfo, reg[i]);
++		brcmf_pcie_buscore_write32(devinfo, reg[i],
++					   i ? BRCMF_4375_MIN_RES_READ : BRCMF_4375_OTPCTRL1_READ);
++		brcmf_pcie_buscore_read32(devinfo, reg[i]);
++	}
++	for (i = 0; i < BRCMF_4375_CIS_WORDS; i++)
++		raw[i] = cpu_to_le32(brcmf_pcie_buscore_read32(devinfo, gci->base + BRCMF_4375_GCI_CIS + 4 * i));
++	for (i = 0; i < 2; i++) {
++		brcmf_pcie_buscore_write32(devinfo, reg[i], old[i]);
++		brcmf_pcie_buscore_read32(devinfo, reg[i]);
++	}
++
++	/* 0x80, length, what it is, then length - 1 bytes; here: revision, maker */
++	for (p = 0; cis[0] == BRCMF_OTP_BRCM_CIS && p + 5 <= sizeof(raw); p += 2 + cis[p + 1])
++		if (cis[p + 1] == 3 && cis[p + 2] == BRCMF_4375_CIS_MODULE) {
++			scnprintf(brcmf_otp_module, sizeof(brcmf_otp_module), "%02x-%02x", cis[p + 4], cis[p + 3]);
++			break;
++		}
++	pci_info(devinfo->pdev, "its module, maker and revision: %s\n", brcmf_otp_module);
++	return 0;
++}
++
+ static int brcmf_pcie_read_otp(struct brcmf_pciedev_info *devinfo)
+ {
+ 	const struct pci_dev *pdev = devinfo->pdev;
+@@ -2114,6 +2175,8 @@
+ 		base = 0x113c;
+ 		words = 0x170;
+ 		break;
++	case BRCM_CC_4375_CHIP_ID:
++		return brcmf_pcie_read_module(devinfo);
+ 	default:
+ 		/* OTP not supported on this chip */
+ 		return 0;
+@@ -2334,6 +2397,18 @@
+ 			kfree(fwreq);
+ 			return NULL;
+ 		}
++	} else if (devinfo->ci->chip == BRCM_CC_4375_CHIP_ID) {
++		/* For example samsung,f62-33-51. Without the settings of just this module
++		 * the chip is not started: another one's may ask too much of its amplifiers.
++		 */
++		fwreq->board_types[0] = devm_kasprintf(&devinfo->pdev->dev, GFP_KERNEL, "%s-%s",
++						       devinfo->settings->board_type ?: "unknown",
++						       brcmf_otp_module);
++		if (!fwreq->board_types[0]) {
++			kfree(fwreq);
++			return NULL;
++		}
++		fwreq->items[BRCMF_PCIE_FW_NVRAM].flags = 0;
+ 	} else {
+ 		brcmf_dbg(PCIE, "Board: %s\n", devinfo->settings->board_type);
+ 		fwreq->board_types[0] = devinfo->settings->board_type;

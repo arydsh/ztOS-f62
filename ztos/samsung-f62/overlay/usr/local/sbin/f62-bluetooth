@@ -1,0 +1,77 @@
+#!/bin/sh
+# Bluetooth of the Galaxy F62: the other half of the chip for Wi-Fi, on a serial port.
+#
+#   f62-bluetooth          is it on
+#   f62-bluetooth start    load the drivers (f62-bluetooth.service, after Wi-Fi)
+#   f62-bluetooth good     it went well (f62-good.timer after two minutes; switching off)
+#
+# Whether it is used is in /etc/ztos/f62-bluetooth. Without that file nothing is loaded.
+# When a start with the drivers fails, see try.sh.
+#
+# Its firmware depends on who made the module the chip is in. Only the Wi-Fi half can tell,
+# and f62-wifi keeps it in /var/lib/zboot/module.
+FIRMWARE=/usr/lib/firmware/brcm
+. /usr/local/lib/zboot/try.sh
+
+await() {	# await <seconds> <command>...: until it succeeds
+	left=$(($1 * 5))
+	shift
+	until "$@"; do
+		[ $left -gt 0 ] || return 1
+		left=$((left - 1))
+		sleep 0.2
+	done
+}
+listed() { timeout 5 btmgmt $1 2> /dev/null < /dev/null | grep -q '^hci0:'; }	# info: ready. config: it needs an address
+answers() { listed config || listed info; }
+fails() { good; say "off, because $*"; return 1; }	# a clear end: nothing hangs
+takes() { timeout 10 btmgmt --index 0 public-addr "$1" > /dev/null 2>&1 < /dev/null; }
+down() {	# the address can only be set while the chip is down, and here nothing else can do that
+	python3 -I -c 'import fcntl, socket; fcntl.ioctl(socket.socket(31, socket.SOCK_RAW, 1), 0x400448ca, 0)'	# HCIDEVDOWN
+}
+
+start() {
+	[ ! -e /sys/module/hci_uart ] || { say "on already"; return 0; }
+	set -- $(grep -sv '^#' $ASKED | tail -n 1)
+	case ${1:-nothing} in
+	on) ;;
+	off) say "off, as $ASKED says"; return 0 ;;
+	*) [ ! -e $ASKED ] || { say "$ASKED says neither on nor off"; return 1; } ;;
+	esac
+	may hci_uart || return $(($? - 1))
+	read -r module 2> /dev/null < ${KEPT%/*}/module || module=
+	case $module in
+	33-51 | 33-53) made=semco_sem ;;
+	33-41 | 33-61) made=semco ;;
+	22-43) made=murata ;;
+	*) fails "it is not known whose module the chip is in (${module:-Wi-Fi has to be on once})"; return 1 ;;
+	esac
+	[ -s "$FIRMWARE/bcm4375B1_$made.hcd" ] || { fails "there is no $FIRMWARE/bcm4375B1_$made.hcd"; return 1; }
+	ln -sfn "bcm4375B1_$made.hcd" "$FIRMWARE/BCM4362A2.samsung,f62.hcd"	# what the driver asks for
+	lasted
+
+	load exynos-usi && load samsung_tty || { good; return 1; }
+	port=$(echo /sys/bus/serial/devices/*-0)
+	[ -e "$port" ] || { fails "its serial port is not there"; return 1; }
+	[ "${2:-}" = sleep ] || echo on > "$port/power/control"
+	for m in bluetooth rfcomm bnep btbcm hci_uart; do load $m || { good; return 1; }; done
+	await 20 test -e /sys/class/bluetooth/hci0 && await 40 answers || { fails "the chip does not answer"; return 1; }
+	listed config || down
+	await 10 takes "$(made_up)" || { fails "the chip does not take an address"; return 1; }
+	await 40 listed info || { fails "the chip did not come back with its address"; return 1; }
+	say "on, with the firmware for module $module"
+}
+
+look() {
+	listed info || { echo "Bluetooth is not on: $(said | grep . || echo nothing was loaded)"; return 0; }
+	bluetoothctl show | awk '/Powered:/ { on = $2 } /Discoverable:/ { seen = $2 }
+		END { print "the chip is on. Bluetooth is " (on == "yes" ? "switched on" : "switched off") (seen == "yes" ? ", and others can find the phone" : "") }'
+	echo "$(bluetoothctl devices Paired | grep -c '^Device ') devices are paired, $(bluetoothctl devices Connected | grep -c '^Device ') connected"
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

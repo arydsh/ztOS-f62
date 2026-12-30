@@ -1,0 +1,59 @@
+#!/bin/sh
+# The battery of the Galaxy F62. Without the driver loaded here ztOS does not know how full
+# it is, and nothing charges it: with S-Boot's settings the charger stops by itself after 80 s.
+#
+#   f62-battery          how full and how warm it is, and whether it is charged or why not
+#   f62-battery start    load the driver (f62-battery.service, early in each start)
+#   f62-battery good     it went well (f62-good.timer after two minutes; switching off)
+#
+# What the driver may do is in /etc/ztos/f62-battery. Without that file it is not loaded.
+# When a start with it fails, see try.sh.
+P=/sys/module/f62_battery/parameters
+. /usr/local/lib/zboot/try.sh
+
+start() {
+	[ ! -e $P ] || { say "it is on already"; return 0; }
+	may f62_battery || return $(($? - 1))
+	set -- $(grep -v '^#' $ASKED | tail -n 1)
+	case ${1:-} in
+	charge) charge=1 ;;
+	level) charge=0 ;;
+	*) say "$ASKED says neither level nor charge"; return 1 ;;
+	esac
+	shift
+	insmod "$FROM/f62_battery.ko" charge=$charge "$@" || { say "the driver was not loaded"; return 1; }
+	[ $charge = 1 ] && say "on, it charges the battery" || say "on, it only looks at the battery"
+}
+
+part() { echo "$(($1 / 10)).$(($1 % 10))"; }	# of tenths, not below 0
+
+look() {
+	[ -e $P/now ] || { echo "not loaded: how full it is is not known, and nothing charges it from about a minute after the start on"; return 0; }
+	level= battery= cable=0 failures=0 limits= chip=
+	while IFS='=' read -r name value; do
+		case $name in text | level | mv | ma | cycles | battery | charger | cable | failures | limits | chip) eval "$name=\$value" ;; esac
+	done < $P/now
+	# cycles are hundredths: 24 % out and 1 % in made it 12 more
+	[ -z "$level" ] && echo "the battery does not answer" ||
+		echo "$(part $level) %, $mv mV, $((ma < 0 ? -ma : ma)) mA $([ $ma -lt 0 ] && echo out of it || echo into it), full charges so far: $(part $((cycles / 10)))"
+	[ -z "$battery" ] && echo "its temperature cannot be read" || echo "$((battery / 10)) C, the charger $((charger / 10)) C"
+	set -- $limits
+	limits="up to $1 mA from the cable, $2 mA into it, $3 mV"
+	if [ "$(cat $P/charge)" = N ]; then
+		case $chip in	# 11: its watchdog has ended it. It wants a sign of life every 80 s, which this driver gives
+		[0-3]) echo "S-Boot's settings charge it, until about a minute after the start" ;;
+		*) echo "nothing charges it" ;;
+		esac
+		echo "this driver only looks. It would say: $text$([ "$text" != charging ] || echo ", $limits")"
+	else
+		echo "$text$([ "$text" != charging ] || echo ", $limits")"
+		[ "$failures" = 0 ] || echo "the charger did not do what it was told $failures times"
+	fi
+}
+
+case ${1:-} in
+start) start ;;
+good) good ;;
+"") look ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

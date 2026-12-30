@@ -1,0 +1,13 @@
+# What is built here. The images contain fonts and pictures that belong to Microsoft and Nokia,
+# and the phone's own firmware from Samsung and Broadcom: they are not to be handed on.
+/out/
+
+# The phone's private files belong next to this folder. In case they ever get in here:
+phone-files/
+login-key/
+imei-backup/
+wifi-bluetooth-chip/
+*.img
+*.tgz
+
+__pycache__/

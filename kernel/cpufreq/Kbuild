@@ -1,0 +1,2 @@
+obj-m += f62_cpufreq.o f62_memory.o
+ccflags-y := -Werror

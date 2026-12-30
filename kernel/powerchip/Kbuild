@@ -1,0 +1,2 @@
+obj-m += f62_powerchip.o
+ccflags-y := -Werror

@@ -1,0 +1,10 @@
+# ztOS on the Galaxy F62: the kernel is a boot image of its own, not a package
+# (f62-port/scripts/build-boot-f62.sh --ztos).
+
+# to ask the chips on the I2C buses, for the drivers still to come
+i2c-tools
+
+# Bluetooth, and which country allows what with Wi-Fi
+bluez
+bluez-utils
+wireless-regdb

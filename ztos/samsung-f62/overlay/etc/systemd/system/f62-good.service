@@ -1,0 +1,14 @@
+[Unit]
+Description=Galaxy F62: this start with its drivers went well
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/f62-speed good
+ExecStart=/usr/local/sbin/f62-memory good
+ExecStart=/usr/local/sbin/f62-storage good
+ExecStart=/usr/local/sbin/f62-rest good
+ExecStart=/usr/local/sbin/f62-battery good
+ExecStart=/usr/local/sbin/f62-clock good
+ExecStart=/usr/local/sbin/f62-graphics good
+ExecStart=/usr/local/sbin/f62-wifi good
+ExecStart=/usr/local/sbin/f62-bluetooth good

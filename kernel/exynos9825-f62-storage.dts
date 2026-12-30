@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+/*
+ * Galaxy F62, storage test image: exynos9825-f62.dts plus the internal UFS.
+ *
+ * The ufs node is the Galaxy S10's, from exynos9820.dtsi. Compared on 29
+ * December 2026 with the live tree and the running hardware of an SM-E625F:
+ * same registers, interrupt, clocks (166 MHz, all gates open), coherency bits
+ * and hw-rev. Two values differ and change nothing:
+ *   brd-for-cal  0x10 there, 1 here: the calibration tables only single out 8
+ *   gear         4 there, 3 here: what the host asks for at most. The chip
+ *                (KLUDG4UHDB-B2D1) and the S10's driver were made for gear 3.
+ *
+ * The driver is a module that only /bin/zufs loads.
+ */
+
+#include "exynos9825-f62.dts"
+
+&ufs {
+	status = "okay";
+};

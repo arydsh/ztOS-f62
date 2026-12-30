@@ -1,0 +1,105 @@
+ufs-exynos9820: the link may sleep, and the F62's buses are slow meanwhile
+
+The parameter clkgate is the original's: ufshcd then puts the link into Hibern8 when it is
+idle, as Samsung's kernel does. New are awake, for a start in which nothing sleeps yet, a
+count of the sleeps, and a word to f62_memory each time the link goes to sleep and before
+it wakes up.
+--- a/exynos9820-ufs.c
++++ b/exynos9820-ufs.c
+@@ -584,6 +584,39 @@
+ static bool ufs_clk_gating;
+ module_param_named(clkgate, ufs_clk_gating, bool, 0444);
+ 
++/*
++ * Galaxy F62: with clkgate=1 the link sleeps as soon as nothing was read or written for
++ * 150 ms. With awake=1 as well it does so only from when someone writes 1 to
++ * clkgate_enable, the switch ufshcd has for it: not before the system is there.
++ */
++static bool ufs_awake;
++module_param_named(awake, ufs_awake, bool, 0444);
++MODULE_PARM_DESC(awake, "with clkgate=1: the link does not sleep until clkgate_enable is set");
++
++static void exynos_ufs_stay_awake(struct ufs_hba *hba)	/* as 0 in clkgate_enable does it */
++{
++	guard(spinlock_irqsave)(&hba->clk_gating.lock);
++	if (ufs_awake && hba->clk_gating.is_enabled) {
++		hba->clk_gating.active_reqs++;
++		hba->clk_gating.is_enabled = false;
++	}
++	ufs_awake = false;	/* once, at the start */
++}
++
++/*
++ * The buses may be slow while the link sleeps, and only then: f62_memory sees to that. As
++ * with Samsung's driver they are fast again before the link is.
++ */
++static void exynos_ufs_tell_memory(bool at_work)
++{
++	void (*need)(unsigned int who, bool at_work) = __symbol_get("f62_memory_need");
++
++	if (need) {
++		need(1, at_work);
++		__symbol_put("f62_memory_need");
++	}
++}
++
+ /* Samsung's probe: DMA_BIT_MASK(32); swiotlb bounces what lies above 4G */
+ static uint ufs_dma_bits = 32;
+ module_param_named(dma_bits, ufs_dma_bits, uint, 0444);
+@@ -685,8 +718,10 @@
+ static int exynos_ufs_hce_enable_notify(struct ufs_hba *hba,
+ 					enum ufs_notify_change_status status)
+ {
+-	if (status == PRE_CHANGE)
++	if (status == PRE_CHANGE) {
++		exynos_ufs_stay_awake(hba);
+ 		return exynos_ufs_host_reset(to_exynos_ufs(hba));
++	}
+ 
+ 	return 0;
+ }
+@@ -793,6 +828,7 @@
+ 		return 0;
+ 
+ 	if (on && status == PRE_CHANGE) {
++		exynos_ufs_tell_memory(true);
+ 		exynos_ufs_ctrl_auto_hci_clk(ufs, false);
+ 		exynos_ufs_gate_clk(ufs, false);
+ 		exynos_ufs_set_hwacg_control(ufs, false);
+@@ -800,6 +836,7 @@
+ 		exynos_ufs_gate_clk(ufs, true);
+ 		exynos_ufs_ctrl_auto_hci_clk(ufs, true);
+ 		exynos_ufs_set_hwacg_control(ufs, true);
++		exynos_ufs_tell_memory(false);
+ 	}
+ 
+ 	return 0;
+@@ -840,15 +877,26 @@
+ 	hci_writel(ufs, type, HCI_UTMRL_NEXUS_TYPE);
+ }
+ 
++static unsigned int ufs_sleeps;
++module_param_named(sleeps, ufs_sleeps, uint, 0444);
++MODULE_PARM_DESC(sleeps, "how often the link went to sleep");
++
++/*
++ * Samsung's driver also asks the link for its speed when it has woken up. Here that would
++ * wait for ever: the question waits for the end of the wake-up it is part of. ufs-exynos.c
++ * leaves it out as well.
++ */
+ static void exynos_ufs_hibern8_notify(struct ufs_hba *hba, enum uic_cmd_dme cmd,
+ 				      enum ufs_notify_change_status status)
+ {
+ 	struct exynos9820_ufs *ufs = to_exynos_ufs(hba);
+ 
+-	if (status == PRE_CHANGE && cmd == UIC_CMD_DME_HIBER_EXIT)
++	if (status == PRE_CHANGE && cmd == UIC_CMD_DME_HIBER_EXIT) {
+ 		exynos_ufs_cal(ufs, ufs_cal_pre_h8_exit, "pre-h8-exit");
+-	else if (status == POST_CHANGE && cmd == UIC_CMD_DME_HIBER_ENTER)
++	} else if (status == POST_CHANGE && cmd == UIC_CMD_DME_HIBER_ENTER) {
+ 		exynos_ufs_cal(ufs, ufs_cal_post_h8_enter, "post-h8-enter");
++		ufs_sleeps++;
++	}
+ }
+ 
+ static int exynos_ufs_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,

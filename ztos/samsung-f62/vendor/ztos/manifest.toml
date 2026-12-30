@@ -1,0 +1,40 @@
+# ztOSIAL manifest: Samsung Galaxy F62 (SM-E625F) and M62 (SM-M625F), Exynos 9825.
+#
+# Every interface is the generic one, and ztOS hides what Linux does not show it: there
+# is no driver yet for sound, the modem or the sensors. The vibration motor is found by
+# itself. Wi-Fi and Bluetooth are not named here: ztOS asks NetworkManager and BlueZ.
+
+[device]
+codename = "samsung-f62"
+name = "Samsung Galaxy F62"
+form_factor = "phone"
+scale = 3.0
+
+[gsi]
+min = "0.2.0"
+
+[ial.Perf1]
+backend = "generic"
+# Never switch a core off: on the S10 5G, the same chip family, that hung the phone.
+hotplug = false
+keep_online = [0, 1, 2, 3, 4, 5, 6, 7]
+thermal_unit = "celsius"
+
+[ial.Perf1.thermal]
+# the hottest of the chip's sensors (zboot-guards.service)
+soc = "/run/zguard/temp"
+
+[ial.Display1]
+backend = "generic"
+node = "/sys/class/backlight/f62-panel"
+# Its levels look even (f62_display), so the shell sets the panel itself, with every one of
+# them, once f62-graphics has written /run/ztos-panel-bl.
+mode = "table"
+
+[android]
+binder = "binderfs"
+gralloc = "gbm"
+memory_budget_mb = 1600
+
+[boot]
+usb_gadget_udc = "10c00000.dwc3"

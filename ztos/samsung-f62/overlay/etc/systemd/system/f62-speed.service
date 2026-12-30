@@ -1,0 +1,18 @@
+# Early, because ztOS's programs look only once, when they start, whether the speed can be set.
+[Unit]
+Description=Galaxy F62: the processor's speed
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-speed start
+ExecStop=/usr/local/sbin/f62-speed good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

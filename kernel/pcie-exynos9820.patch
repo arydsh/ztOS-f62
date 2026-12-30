@@ -1,0 +1,39 @@
+For the S10 port's driver of the PCI port the Wi-Fi chip is on, which build-boot-f62.sh
+copies and builds: give up when the controller does not answer, instead of a crash, and
+give the chip the time after its reset that PCIe wants.
+
+--- a/pcie-exynos9820.c
++++ b/pcie-exynos9820.c
+@@ -554,6 +554,16 @@
+ 	elb_writel(ep, 0x0, PCIE_IRQ_EN_LEVEL);
+ 	elb_writel(ep, 0x0, PCIE_IRQ_EN_SPECIAL);
+ 
++	/*
++	 * Galaxy F62 port: all ones mean that nobody answers. Linux takes them for the
++	 * answer of a newer controller, whose address windows are 3 MB further on, and
++	 * writes there: into memory that is not the controller's.
++	 */
++	if (!dry && dw_pcie_readl_dbi(pci, PCIE_ATU_VIEWPORT) == 0xffffffff) {
++		dev_err(pci->dev, "the PCIe controller does not answer\n");
++		return -ENODEV;
++	}
++
+ 	return 0;
+ }
+ 
+@@ -675,8 +685,14 @@
+ 			v, elb_readl(ep, PCIE_STATE_HISTORY_CHECK));
+ 		elb_writel(ep, PCIE_ELBI_LTSSM_DISABLE, PCIE_APP_LTSSM_ENABLE);
+ 		exynos9820_perst(ep, true);
++		return ret;
+ 	}
+-	return ret;
++	/*
++	 * Galaxy F62 port: PCIe gives a device 100 ms after its reset before it has to
++	 * answer anything (base specification, 6.6.1). Until here it had about 30.
++	 */
++	msleep(80);
++	return 0;
+ }
+ 
+ static void exynos9820_pcie_stop_link(struct dw_pcie *pci)

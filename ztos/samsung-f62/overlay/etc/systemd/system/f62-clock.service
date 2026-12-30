@@ -1,0 +1,19 @@
+# Early, so that whatever starts has the right time. After the speed: both need the way to
+# the power firmware.
+[Unit]
+Description=Galaxy F62: the clock and the vibration motor
+DefaultDependencies=no
+After=zboot-guards.service systemd-remount-fs.service local-fs.target f62-speed.service
+Before=sysinit.target time-set.target shutdown.target
+Conflicts=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/f62-clock start
+ExecStop=/usr/local/sbin/f62-clock good
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

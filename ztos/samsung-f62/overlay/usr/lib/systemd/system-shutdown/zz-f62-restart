@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run by systemd right before the kernel stops, with "reboot", "poweroff", "halt" or
+# "kexec". The kernel restarts the F62 through its power unit (the restart node in
+# kernel/exynos9825-f62-ztos.dts); Samsung's firmware ignores the usual request. Should
+# nothing come of it, the watchdog restarts the phone, which would take up to 82 s
+# without this. The ten seconds are for the kernel to put the storage to rest.
+[ "$1" != reboot ] || /usr/local/lib/zboot/zguard restart-in 10

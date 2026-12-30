@@ -1,0 +1,7 @@
+# What of the Galaxy F62's chip may rest (f62-rest): "off", or "on" and after it names of
+#   settings as Samsung's kernel has them, with which parts stop their own clocks:
+#     buses memories clocks cores display graphics
+#   areas nothing here uses, which are switched off. One comes before the one it depends on:
+#     npu1 npu0 dsps dspm vra2 isplp isphq isppre iva mfc g2d
+# It counts from the next start on.
+off
